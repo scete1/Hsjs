@@ -171,15 +171,6 @@ export const Auth = () => {
               {loading ? 'Завантаження...' : isLogin ? 'Увійти' : 'Зареєструватися'}
             </Button>
           </form>
-
-          {/* Demo credentials */}
-          {isLogin && (
-            <div className="mt-6 p-4 bg-[#F7F7F8] border border-[#EBECEE]">
-              <p className="label-industrial mb-2">Демо вхід (Адмін):</p>
-              <p className="font-mono text-sm">Логін: bomjik</p>
-              <p className="font-mono text-sm">Пароль: nihuyasebe</p>
-            </div>
-          )}
         </div>
       </div>
     </div>
