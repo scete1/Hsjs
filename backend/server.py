@@ -599,6 +599,113 @@ async def seed_database():
     
     return {"message": "Database seeded successfully", "products_count": len(products)}
 
+# ==================== NOVA POSHTA API ====================
+
+NOVA_POSHTA_API_URL = "https://api.novaposhta.ua/v2.0/json/"
+NOVA_POSHTA_API_KEY = os.environ.get('NOVA_POSHTA_API_KEY', '')
+
+@api_router.get("/novaposhta/cities")
+async def search_cities(query: str = ""):
+    """Пошук міст Нової Пошти"""
+    import httpx
+    
+    payload = {
+        "apiKey": NOVA_POSHTA_API_KEY,
+        "modelName": "Address",
+        "calledMethod": "searchSettlements",
+        "methodProperties": {
+            "CityName": query,
+            "Limit": "20",
+            "Page": "1"
+        }
+    }
+    
+    async with httpx.AsyncClient() as client:
+        response = await client.post(NOVA_POSHTA_API_URL, json=payload)
+        data = response.json()
+        
+    if data.get("success"):
+        cities = []
+        for item in data.get("data", [{}])[0].get("Addresses", []):
+            cities.append({
+                "ref": item.get("DeliveryCity"),
+                "name": item.get("Present"),
+                "region": item.get("Region")
+            })
+        return {"cities": cities}
+    return {"cities": []}
+
+@api_router.get("/novaposhta/warehouses")
+async def get_warehouses(city_ref: str, search: str = ""):
+    """Отримання відділень/поштоматів за містом"""
+    import httpx
+    
+    payload = {
+        "apiKey": NOVA_POSHTA_API_KEY,
+        "modelName": "Address",
+        "calledMethod": "getWarehouses",
+        "methodProperties": {
+            "CityRef": city_ref,
+            "FindByString": search,
+            "Limit": "50",
+            "Page": "1"
+        }
+    }
+    
+    async with httpx.AsyncClient() as client:
+        response = await client.post(NOVA_POSHTA_API_URL, json=payload)
+        data = response.json()
+    
+    if data.get("success"):
+        warehouses = []
+        postboxes = []
+        for item in data.get("data", []):
+            wh = {
+                "ref": item.get("Ref"),
+                "number": item.get("Number"),
+                "description": item.get("Description"),
+                "shortAddress": item.get("ShortAddress"),
+                "phone": item.get("Phone"),
+                "schedule": item.get("Schedule", {})
+            }
+            # Поштомати мають TypeOfWarehouse = "Postomat"
+            if "Поштомат" in item.get("Description", "") or item.get("TypeOfWarehouse") == "Postomat":
+                postboxes.append(wh)
+            else:
+                warehouses.append(wh)
+        return {"warehouses": warehouses, "postboxes": postboxes}
+    return {"warehouses": [], "postboxes": []}
+
+@api_router.get("/novaposhta/streets")
+async def search_streets(city_ref: str, query: str = ""):
+    """Пошук вулиць для кур'єрської доставки"""
+    import httpx
+    
+    payload = {
+        "apiKey": NOVA_POSHTA_API_KEY,
+        "modelName": "Address",
+        "calledMethod": "searchSettlementStreets",
+        "methodProperties": {
+            "SettlementRef": city_ref,
+            "StreetName": query,
+            "Limit": "20"
+        }
+    }
+    
+    async with httpx.AsyncClient() as client:
+        response = await client.post(NOVA_POSHTA_API_URL, json=payload)
+        data = response.json()
+    
+    if data.get("success"):
+        streets = []
+        for item in data.get("data", [{}])[0].get("Addresses", []):
+            streets.append({
+                "ref": item.get("SettlementStreetRef"),
+                "name": item.get("Present")
+            })
+        return {"streets": streets}
+    return {"streets": []}
+
 # ==================== ROOT ====================
 
 @api_router.get("/")

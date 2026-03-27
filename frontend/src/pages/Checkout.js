@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Truck, CreditCard, MapPin, Phone, MessageSquare, Building, Package, Home } from 'lucide-react';
+import { ArrowLeft, Truck, CreditCard, MapPin, Phone, MessageSquare, Building, Package, Home, Search, Loader2 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui/button';
@@ -10,22 +10,94 @@ import axios from 'axios';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 export const Checkout = () => {
-  const { cart, clearCart } = useCart();
+  const { cart } = useCart();
   const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
 
-  const [deliveryType, setDeliveryType] = useState('branch'); // branch, postbox, courier
+  const [deliveryType, setDeliveryType] = useState('branch');
   const [paymentMethod, setPaymentMethod] = useState('mono');
 
+  // Nova Poshta states
+  const [citySearch, setCitySearch] = useState('');
+  const [cities, setCities] = useState([]);
+  const [selectedCity, setSelectedCity] = useState(null);
+  const [showCityDropdown, setShowCityDropdown] = useState(false);
+  const [loadingCities, setLoadingCities] = useState(false);
+
+  const [warehouses, setWarehouses] = useState([]);
+  const [postboxes, setPostboxes] = useState([]);
+  const [selectedWarehouse, setSelectedWarehouse] = useState(null);
+  const [warehouseSearch, setWarehouseSearch] = useState('');
+  const [showWarehouseDropdown, setShowWarehouseDropdown] = useState(false);
+  const [loadingWarehouses, setLoadingWarehouses] = useState(false);
+
   const [formData, setFormData] = useState({
-    city: '',
-    branch_number: '',
-    postbox_number: '',
     courier_address: '',
     phone: user?.phone || '',
     comment: '',
   });
+
+  // Debounced city search
+  useEffect(() => {
+    if (citySearch.length < 2) {
+      setCities([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setLoadingCities(true);
+      try {
+        const response = await axios.get(`${API}/novaposhta/cities?query=${encodeURIComponent(citySearch)}`);
+        setCities(response.data.cities || []);
+        setShowCityDropdown(true);
+      } catch (error) {
+        console.error('Error fetching cities:', error);
+      } finally {
+        setLoadingCities(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [citySearch]);
+
+  // Fetch warehouses when city selected
+  useEffect(() => {
+    if (!selectedCity) {
+      setWarehouses([]);
+      setPostboxes([]);
+      return;
+    }
+
+    const fetchWarehouses = async () => {
+      setLoadingWarehouses(true);
+      try {
+        const response = await axios.get(`${API}/novaposhta/warehouses?city_ref=${selectedCity.ref}&search=${warehouseSearch}`);
+        setWarehouses(response.data.warehouses || []);
+        setPostboxes(response.data.postboxes || []);
+      } catch (error) {
+        console.error('Error fetching warehouses:', error);
+      } finally {
+        setLoadingWarehouses(false);
+      }
+    };
+
+    const timer = setTimeout(fetchWarehouses, 300);
+    return () => clearTimeout(timer);
+  }, [selectedCity, warehouseSearch]);
+
+  const handleCitySelect = (city) => {
+    setSelectedCity(city);
+    setCitySearch(city.name);
+    setShowCityDropdown(false);
+    setSelectedWarehouse(null);
+    setWarehouseSearch('');
+  };
+
+  const handleWarehouseSelect = (warehouse) => {
+    setSelectedWarehouse(warehouse);
+    setShowWarehouseDropdown(false);
+  };
 
   const formatPrice = (price) => {
     return new Intl.NumberFormat('uk-UA').format(price);
@@ -36,12 +108,14 @@ export const Checkout = () => {
   };
 
   const getShippingAddress = () => {
-    let address = `м. ${formData.city}, Нова Пошта: `;
-    if (deliveryType === 'branch') {
-      address += `Відділення №${formData.branch_number}`;
-    } else if (deliveryType === 'postbox') {
-      address += `Поштомат №${formData.postbox_number}`;
-    } else {
+    if (!selectedCity) return '';
+    
+    let address = `${selectedCity.name}, Нова Пошта: `;
+    if (deliveryType === 'branch' && selectedWarehouse) {
+      address += `Відділення №${selectedWarehouse.number} (${selectedWarehouse.shortAddress})`;
+    } else if (deliveryType === 'postbox' && selectedWarehouse) {
+      address += `Поштомат №${selectedWarehouse.number} (${selectedWarehouse.shortAddress})`;
+    } else if (deliveryType === 'courier') {
       address += `Кур'єр, ${formData.courier_address}`;
     }
     return address;
@@ -50,21 +124,23 @@ export const Checkout = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     
-    if (!formData.city || !formData.phone) {
-      toast.error('Заповніть обов\'язкові поля');
+    if (!selectedCity) {
+      toast.error('Оберіть місто');
+      return;
+    }
+    
+    if ((deliveryType === 'branch' || deliveryType === 'postbox') && !selectedWarehouse) {
+      toast.error('Оберіть відділення або поштомат');
+      return;
+    }
+    
+    if (deliveryType === 'courier' && !formData.courier_address) {
+      toast.error('Вкажіть адресу доставки');
       return;
     }
 
-    if (deliveryType === 'branch' && !formData.branch_number) {
-      toast.error('Вкажіть номер відділення');
-      return;
-    }
-    if (deliveryType === 'postbox' && !formData.postbox_number) {
-      toast.error('Вкажіть номер поштомату');
-      return;
-    }
-    if (deliveryType === 'courier' && !formData.courier_address) {
-      toast.error('Вкажіть адресу доставки');
+    if (!formData.phone) {
+      toast.error('Вкажіть телефон');
       return;
     }
 
@@ -76,7 +152,7 @@ export const Checkout = () => {
         comment: formData.comment ? `${formData.comment} | Оплата: ${paymentMethod}` : `Оплата: ${paymentMethod}`
       };
       
-      const response = await axios.post(`${API}/orders`, orderData);
+      await axios.post(`${API}/orders`, orderData);
       toast.success('Замовлення успішно оформлено!');
       navigate(`/orders`);
     } catch (error) {
@@ -102,6 +178,8 @@ export const Checkout = () => {
     );
   }
 
+  const currentList = deliveryType === 'postbox' ? postboxes : warehouses;
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-8" data-testid="checkout-page">
       <Link
@@ -126,132 +204,179 @@ export const Checkout = () => {
               </h2>
               
               <div className="space-y-4">
-                {/* City */}
-                <div>
+                {/* City Search */}
+                <div className="relative">
                   <label className="label-industrial mb-2 block">
                     <MapPin size={14} className="inline mr-1" />
                     Місто *
                   </label>
-                  <input
-                    type="text"
-                    name="city"
-                    value={formData.city}
-                    onChange={handleChange}
-                    placeholder="Київ, Харків, Одеса..."
-                    className="w-full input-industrial"
-                    required
-                    data-testid="city-input"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={citySearch}
+                      onChange={(e) => {
+                        setCitySearch(e.target.value);
+                        setSelectedCity(null);
+                        setSelectedWarehouse(null);
+                      }}
+                      onFocus={() => cities.length > 0 && setShowCityDropdown(true)}
+                      placeholder="Почніть вводити назву міста..."
+                      className="w-full input-industrial pr-10"
+                      data-testid="city-input"
+                    />
+                    {loadingCities && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-[#474A51]" size={18} />
+                    )}
+                  </div>
+                  
+                  {/* City Dropdown */}
+                  {showCityDropdown && cities.length > 0 && (
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-[#EBECEE] shadow-lg max-h-60 overflow-y-auto">
+                      {cities.map((city, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleCitySelect(city)}
+                          className="w-full px-4 py-3 text-left hover:bg-[#F7F7F8] border-b border-[#EBECEE] last:border-0"
+                        >
+                          <span className="font-medium">{city.name}</span>
+                          {city.region && <span className="text-sm text-[#474A51] ml-2">({city.region})</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Delivery Type */}
-                <div>
-                  <label className="label-industrial mb-3 block">Спосіб отримання *</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label 
-                      className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
-                        deliveryType === 'branch' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
-                      }`}
-                      data-testid="delivery-branch"
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryType"
-                        value="branch"
-                        checked={deliveryType === 'branch'}
-                        onChange={(e) => setDeliveryType(e.target.value)}
-                        className="w-5 h-5 accent-[#FF3B30]"
-                      />
-                      <div>
-                        <Building size={20} className="text-[#FF3B30] mb-1" />
-                        <p className="font-bold text-sm">Відділення</p>
-                      </div>
-                    </label>
-
-                    <label 
-                      className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
-                        deliveryType === 'postbox' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
-                      }`}
-                      data-testid="delivery-postbox"
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryType"
-                        value="postbox"
-                        checked={deliveryType === 'postbox'}
-                        onChange={(e) => setDeliveryType(e.target.value)}
-                        className="w-5 h-5 accent-[#FF3B30]"
-                      />
-                      <div>
-                        <Package size={20} className="text-[#FF3B30] mb-1" />
-                        <p className="font-bold text-sm">Поштомат</p>
-                      </div>
-                    </label>
-
-                    <label 
-                      className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
-                        deliveryType === 'courier' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
-                      }`}
-                      data-testid="delivery-courier"
-                    >
-                      <input
-                        type="radio"
-                        name="deliveryType"
-                        value="courier"
-                        checked={deliveryType === 'courier'}
-                        onChange={(e) => setDeliveryType(e.target.value)}
-                        className="w-5 h-5 accent-[#FF3B30]"
-                      />
-                      <div>
-                        <Home size={20} className="text-[#FF3B30] mb-1" />
-                        <p className="font-bold text-sm">Кур'єр</p>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-
-                {/* Branch Number */}
-                {deliveryType === 'branch' && (
+                {selectedCity && (
                   <div>
-                    <label className="label-industrial mb-2 block">
-                      <Building size={14} className="inline mr-1" />
-                      Номер відділення *
-                    </label>
-                    <input
-                      type="text"
-                      name="branch_number"
-                      value={formData.branch_number}
-                      onChange={handleChange}
-                      placeholder="Наприклад: 25"
-                      className="w-full input-industrial"
-                      required
-                      data-testid="branch-number-input"
-                    />
+                    <label className="label-industrial mb-3 block">Спосіб отримання *</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <label 
+                        className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
+                          deliveryType === 'branch' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
+                        }`}
+                        data-testid="delivery-branch"
+                      >
+                        <input
+                          type="radio"
+                          name="deliveryType"
+                          value="branch"
+                          checked={deliveryType === 'branch'}
+                          onChange={(e) => {
+                            setDeliveryType(e.target.value);
+                            setSelectedWarehouse(null);
+                          }}
+                          className="w-5 h-5 accent-[#FF3B30]"
+                        />
+                        <div>
+                          <Building size={20} className="text-[#FF3B30] mb-1" />
+                          <p className="font-bold text-sm">Відділення</p>
+                        </div>
+                      </label>
+
+                      <label 
+                        className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
+                          deliveryType === 'postbox' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
+                        }`}
+                        data-testid="delivery-postbox"
+                      >
+                        <input
+                          type="radio"
+                          name="deliveryType"
+                          value="postbox"
+                          checked={deliveryType === 'postbox'}
+                          onChange={(e) => {
+                            setDeliveryType(e.target.value);
+                            setSelectedWarehouse(null);
+                          }}
+                          className="w-5 h-5 accent-[#FF3B30]"
+                        />
+                        <div>
+                          <Package size={20} className="text-[#FF3B30] mb-1" />
+                          <p className="font-bold text-sm">Поштомат</p>
+                        </div>
+                      </label>
+
+                      <label 
+                        className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
+                          deliveryType === 'courier' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
+                        }`}
+                        data-testid="delivery-courier"
+                      >
+                        <input
+                          type="radio"
+                          name="deliveryType"
+                          value="courier"
+                          checked={deliveryType === 'courier'}
+                          onChange={(e) => setDeliveryType(e.target.value)}
+                          className="w-5 h-5 accent-[#FF3B30]"
+                        />
+                        <div>
+                          <Home size={20} className="text-[#FF3B30] mb-1" />
+                          <p className="font-bold text-sm">Кур'єр</p>
+                        </div>
+                      </label>
+                    </div>
                   </div>
                 )}
 
-                {/* Postbox Number */}
-                {deliveryType === 'postbox' && (
-                  <div>
+                {/* Warehouse/Postbox Selection */}
+                {selectedCity && (deliveryType === 'branch' || deliveryType === 'postbox') && (
+                  <div className="relative">
                     <label className="label-industrial mb-2 block">
-                      <Package size={14} className="inline mr-1" />
-                      Номер поштомату *
+                      {deliveryType === 'branch' ? (
+                        <><Building size={14} className="inline mr-1" /> Відділення *</>
+                      ) : (
+                        <><Package size={14} className="inline mr-1" /> Поштомат *</>
+                      )}
                     </label>
-                    <input
-                      type="text"
-                      name="postbox_number"
-                      value={formData.postbox_number}
-                      onChange={handleChange}
-                      placeholder="Наприклад: 1234"
-                      className="w-full input-industrial"
-                      required
-                      data-testid="postbox-number-input"
-                    />
+                    
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={selectedWarehouse ? `№${selectedWarehouse.number} - ${selectedWarehouse.shortAddress}` : warehouseSearch}
+                        onChange={(e) => {
+                          setWarehouseSearch(e.target.value);
+                          setSelectedWarehouse(null);
+                        }}
+                        onFocus={() => setShowWarehouseDropdown(true)}
+                        placeholder={`Пошук ${deliveryType === 'branch' ? 'відділення' : 'поштомату'}...`}
+                        className="w-full input-industrial pr-10"
+                        data-testid="warehouse-input"
+                      />
+                      {loadingWarehouses && (
+                        <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-[#474A51]" size={18} />
+                      )}
+                    </div>
+
+                    {/* Warehouse Dropdown */}
+                    {showWarehouseDropdown && currentList.length > 0 && (
+                      <div className="absolute z-20 w-full mt-1 bg-white border border-[#EBECEE] shadow-lg max-h-60 overflow-y-auto">
+                        {currentList.map((wh, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleWarehouseSelect(wh)}
+                            className="w-full px-4 py-3 text-left hover:bg-[#F7F7F8] border-b border-[#EBECEE] last:border-0"
+                          >
+                            <span className="font-mono font-bold text-[#FF3B30]">№{wh.number}</span>
+                            <span className="ml-2">{wh.shortAddress}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    
+                    {showWarehouseDropdown && !loadingWarehouses && currentList.length === 0 && selectedCity && (
+                      <div className="absolute z-20 w-full mt-1 bg-white border border-[#EBECEE] shadow-lg p-4 text-center text-[#474A51]">
+                        {deliveryType === 'postbox' ? 'Поштоматів не знайдено' : 'Відділень не знайдено'}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {/* Courier Address */}
-                {deliveryType === 'courier' && (
+                {selectedCity && deliveryType === 'courier' && (
                   <div>
                     <label className="label-industrial mb-2 block">
                       <Home size={14} className="inline mr-1" />
