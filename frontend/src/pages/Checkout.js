@@ -153,20 +153,28 @@ export const Checkout = () => {
       };
       
       const token = localStorage.getItem('token');
+      
+      console.log('Creating order with data:', orderData);
+      console.log('Using API:', API);
+      console.log('Token:', token ? 'Present' : 'Missing');
+      
       const response = await axios.post(`${API}/orders`, orderData, {
         headers: {
           Authorization: `Bearer ${token}`
         }
       });
       
+      console.log('Order created:', response.data);
       const orderId = response.data.id;
       
       // Якщо обрано оплату через Monobank, створюємо інвойс і перенаправляємо
       if (paymentMethod === 'mono') {
         try {
-          console.log('Creating Monobank payment for order:', orderId);
+          const paymentUrl = `${API}/payments/mono/${orderId}`;
+          console.log('Creating payment at:', paymentUrl);
+          
           const paymentResponse = await axios.post(
-            `${API}/payments/mono/${orderId}`,
+            paymentUrl,
             {},
             {
               headers: {
@@ -177,22 +185,29 @@ export const Checkout = () => {
           
           console.log('Payment response:', paymentResponse.data);
           
-          if (paymentResponse.data.pageUrl) {
+          if (paymentResponse.data && paymentResponse.data.pageUrl) {
             toast.success('Перенаправлення на оплату...');
-            // Перенаправляємо на сторінку оплати Monobank
-            window.location.href = paymentResponse.data.pageUrl;
+            setTimeout(() => {
+              window.location.href = paymentResponse.data.pageUrl;
+            }, 500);
             return;
+          } else {
+            console.error('No pageUrl in response:', paymentResponse.data);
+            toast.error('Помилка: не отримано посилання для оплати');
           }
         } catch (paymentError) {
+          console.error('Payment error full:', paymentError);
           console.error('Payment error details:', {
             message: paymentError.message,
             response: paymentError.response?.data,
-            status: paymentError.response?.status
+            status: paymentError.response?.status,
+            url: paymentError.config?.url
           });
           
           const errorMessage = paymentError.response?.data?.detail || 
                               paymentError.response?.data?.message || 
-                              'Помилка при створенні платежу';
+                              paymentError.message ||
+                              'Невідома помилка при створенні платежу';
           
           toast.error(`Помилка оплати: ${errorMessage}`);
           navigate(`/orders`);
@@ -203,6 +218,7 @@ export const Checkout = () => {
       toast.success('Замовлення успішно оформлено!');
       navigate(`/orders`);
     } catch (error) {
+      console.error('Order creation error:', error);
       toast.error(error.response?.data?.detail || 'Помилка при оформленні замовлення');
     } finally {
       setLoading(false);
