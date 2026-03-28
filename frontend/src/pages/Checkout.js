@@ -152,7 +152,42 @@ export const Checkout = () => {
         comment: formData.comment ? `${formData.comment} | Оплата: ${paymentMethod}` : `Оплата: ${paymentMethod}`
       };
       
-      await axios.post(`${API}/orders`, orderData);
+      const token = localStorage.getItem('token');
+      const response = await axios.post(`${API}/orders`, orderData, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+      
+      const orderId = response.data.id;
+      
+      // Якщо обрано оплату через Monobank, створюємо інвойс і перенаправляємо
+      if (paymentMethod === 'mono') {
+        try {
+          const paymentResponse = await axios.post(
+            `${API}/payments/mono/${orderId}`,
+            {},
+            {
+              headers: {
+                Authorization: `Bearer ${token}`
+              }
+            }
+          );
+          
+          if (paymentResponse.data.pageUrl) {
+            toast.success('Перенаправлення на оплату...');
+            // Перенаправляємо на сторінку оплати Monobank
+            window.location.href = paymentResponse.data.pageUrl;
+            return;
+          }
+        } catch (paymentError) {
+          console.error('Payment error:', paymentError);
+          toast.error('Помилка при створенні платежу. Перевірте замовлення в особистому кабінеті.');
+          navigate(`/orders`);
+          return;
+        }
+      }
+      
       toast.success('Замовлення успішно оформлено!');
       navigate(`/orders`);
     } catch (error) {
