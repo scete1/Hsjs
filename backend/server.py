@@ -732,3 +732,81 @@ logger = logging.getLogger(__name__)
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()
+
+# ==================== MONOBANK PAYMENT ====================
+
+import httpx
+from fastapi import Request
+
+# ⚠️ Токен лучше хранить в .env!
+MONO_TOKEN = os.environ.get("MONO_TOKEN")
+
+async def create_mono_invoice(amount: float, order_id: str):
+    headers = {"X-Token": MONO_TOKEN}
+
+    data = {
+        "amount": int(amount * 100),  # грн → копейки
+        "ccy": 980,
+        "merchantPaymInfo": {
+            "reference": order_id,
+            "destination": f"Оплата замовлення #{order_id[:8]}"
+        },
+        "redirectUrl": "https://ell-parts-store.emergent.host/orders?success=true",
+        "webHookUrl": "https://ell-parts-store.emergent.host/api/webhooks/mono"
+    }
+
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            "https://api.monobank.ua/api/merchant/invoice/create",
+            json=data,
+            headers=headers
+        )
+
+    if response.status_code != 200:
+        raise Exception(response.text)
+
+    return response.json()
+
+
+# 🚀 СОЗДАНИЕ ПЛАТЕЖА
+@api_router.post("/payments/mono/{order_id}")
+async def create_payment(order_id: str, user: dict = Depends(get_current_user)):
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order["user_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    if order["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Order already processed")
+
+    invoice = await create_mono_invoice(order["total"], order_id)
+
+    # сохраняем invoiceId
+    await db.orders.update_one(
+        {"id": order_id},
+        {"$set": {"mono_invoice_id": invoice.get("invoiceId")}}
+    )
+
+    return {
+        "pageUrl": invoice.get("pageUrl")
+    }
+
+
+# 🔔 WEBHOOK (подтверждение оплаты)
+@api_router.post("/webhooks/mono")
+async def mono_webhook(request: Request):
+    body = await request.json()
+
+    invoice_id = body.get("invoiceId")
+    status = body.get("status")
+
+    if status == "success":
+        await db.orders.update_one(
+            {"mono_invoice_id": invoice_id},
+            {"$set": {"status": "paid"}}
+        )
+
+    return {"status": "ok"}

@@ -171,3 +171,15 @@ export const Orders = () => {
     </div>
   );
 };
+
+import { payOrder } from '../lib/payment';
+
+function OrderButton({ orderId }) {
+  return (
+    <button onClick={() => payOrder(orderId)}>
+      Оплатить
+    </button>
+  );
+}
+
+export default OrderButton;
