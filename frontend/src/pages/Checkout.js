@@ -164,6 +164,7 @@ export const Checkout = () => {
       // Якщо обрано оплату через Monobank, створюємо інвойс і перенаправляємо
       if (paymentMethod === 'mono') {
         try {
+          console.log('Creating Monobank payment for order:', orderId);
           const paymentResponse = await axios.post(
             `${API}/payments/mono/${orderId}`,
             {},
@@ -174,6 +175,8 @@ export const Checkout = () => {
             }
           );
           
+          console.log('Payment response:', paymentResponse.data);
+          
           if (paymentResponse.data.pageUrl) {
             toast.success('Перенаправлення на оплату...');
             // Перенаправляємо на сторінку оплати Monobank
@@ -181,8 +184,17 @@ export const Checkout = () => {
             return;
           }
         } catch (paymentError) {
-          console.error('Payment error:', paymentError);
-          toast.error('Помилка при створенні платежу. Перевірте замовлення в особистому кабінеті.');
+          console.error('Payment error details:', {
+            message: paymentError.message,
+            response: paymentError.response?.data,
+            status: paymentError.response?.status
+          });
+          
+          const errorMessage = paymentError.response?.data?.detail || 
+                              paymentError.response?.data?.message || 
+                              'Помилка при створенні платежу';
+          
+          toast.error(`Помилка оплати: ${errorMessage}`);
           navigate(`/orders`);
           return;
         }

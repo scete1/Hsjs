@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import jwt
 import bcrypt
+import httpx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -30,6 +31,13 @@ JWT_EXPIRATION_HOURS = 24
 app = FastAPI(title="ELL Parts Store API")
 api_router = APIRouter(prefix="/api")
 security = HTTPBearer()
+
+# Logging configuration
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 # ==================== MODELS ====================
 
@@ -706,37 +714,7 @@ async def search_streets(city_ref: str, query: str = ""):
         return {"streets": streets}
     return {"streets": []}
 
-# ==================== ROOT ====================
-
-@api_router.get("/")
-async def root():
-    return {"message": "ELL Parts Store API", "version": "1.0.0"}
-
-# Include the router
-app.include_router(api_router)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
-
 # ==================== MONOBANK PAYMENT ====================
-
-import httpx
-from fastapi import Request
 
 # ⚠️ Токен лучше хранить в .env!
 MONO_TOKEN = os.environ.get("MONO_TOKEN")
@@ -755,44 +733,61 @@ async def create_mono_invoice(amount: float, order_id: str):
         "webHookUrl": "https://ell-parts-store.emergent.host/api/webhooks/mono"
     }
 
+    logger.info(f"Sending invoice request to Monobank for {amount} UAH")
+    
     async with httpx.AsyncClient() as client:
         response = await client.post(
             "https://api.monobank.ua/api/merchant/invoice/create",
             json=data,
-            headers=headers
+            headers=headers,
+            timeout=30.0
         )
 
     if response.status_code != 200:
-        raise Exception(response.text)
+        error_text = response.text
+        logger.error(f"Monobank API error: {response.status_code} - {error_text}")
+        raise Exception(f"Monobank API error: {error_text}")
 
-    return response.json()
+    result = response.json()
+    logger.info(f"Monobank invoice created successfully: {result.get('invoiceId')}")
+    return result
 
 
 # 🚀 СОЗДАНИЕ ПЛАТЕЖА
 @api_router.post("/payments/mono/{order_id}")
 async def create_payment(order_id: str, user: dict = Depends(get_current_user)):
+    logger.info(f"Creating Monobank payment for order {order_id}, user {user['id']}")
+    
     order = await db.orders.find_one({"id": order_id}, {"_id": 0})
 
     if not order:
+        logger.error(f"Order {order_id} not found")
         raise HTTPException(status_code=404, detail="Order not found")
 
     if order["user_id"] != user["id"]:
+        logger.error(f"User {user['id']} tried to pay for order {order_id} belonging to {order['user_id']}")
         raise HTTPException(status_code=403, detail="Forbidden")
 
     if order["status"] != "pending":
-        raise HTTPException(status_code=400, detail="Order already processed")
+        logger.warning(f"Order {order_id} already processed with status {order['status']}")
+        raise HTTPException(status_code=400, detail=f"Order already {order['status']}")
 
-    invoice = await create_mono_invoice(order["total"], order_id)
+    try:
+        invoice = await create_mono_invoice(order["total"], order_id)
+        logger.info(f"Monobank invoice created: {invoice.get('invoiceId')}")
+        
+        # сохраняем invoiceId
+        await db.orders.update_one(
+            {"id": order_id},
+            {"$set": {"mono_invoice_id": invoice.get("invoiceId")}}
+        )
 
-    # сохраняем invoiceId
-    await db.orders.update_one(
-        {"id": order_id},
-        {"$set": {"mono_invoice_id": invoice.get("invoiceId")}}
-    )
-
-    return {
-        "pageUrl": invoice.get("pageUrl")
-    }
+        return {
+            "pageUrl": invoice.get("pageUrl")
+        }
+    except Exception as e:
+        logger.error(f"Error creating Monobank invoice: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Payment creation failed: {str(e)}")
 
 
 # 🔔 WEBHOOK (подтверждение оплаты)
@@ -810,3 +805,24 @@ async def mono_webhook(request: Request):
         )
 
     return {"status": "ok"}
+
+# ==================== ROOT ====================
+
+@api_router.get("/")
+async def root():
+    return {"message": "ELL Parts Store API", "version": "1.0.0"}
+
+# Include the router
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()
