@@ -128,7 +128,7 @@ class OrderResponse(BaseModel):
     status: str
     shipping_address: str
     phone: str
-    name: str
+    name: Optional[str] = None
     comment: Optional[str] = None
     created_at: str
 
