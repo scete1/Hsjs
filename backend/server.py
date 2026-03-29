@@ -116,6 +116,7 @@ class CartResponse(BaseModel):
 class OrderCreate(BaseModel):
     shipping_address: str
     phone: str
+    name: str
     comment: Optional[str] = None
 
 class OrderResponse(BaseModel):
@@ -127,6 +128,7 @@ class OrderResponse(BaseModel):
     status: str
     shipping_address: str
     phone: str
+    name: str
     comment: Optional[str] = None
     created_at: str
 
@@ -394,6 +396,7 @@ async def create_order(data: OrderCreate, user: dict = Depends(get_current_user)
         "status": "pending",
         "shipping_address": data.shipping_address,
         "phone": data.phone,
+        "name": data.name,
         "comment": data.comment,
         "created_at": datetime.now(timezone.utc).isoformat()
     }

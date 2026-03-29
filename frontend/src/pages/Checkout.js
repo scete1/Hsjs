@@ -33,6 +33,7 @@ export const Checkout = () => {
   const [loadingWarehouses, setLoadingWarehouses] = useState(false);
 
   const [formData, setFormData] = useState({
+    name: user?.name || '',
     courier_address: '',
     phone: user?.phone || '',
     comment: '',
@@ -144,11 +145,17 @@ export const Checkout = () => {
       return;
     }
 
+    if (!formData.name) {
+      toast.error('Вкажіть ім\'я та прізвище');
+      return;
+    }
+
     setLoading(true);
     try {
       const orderData = {
         shipping_address: getShippingAddress(),
         phone: formData.phone,
+        name: formData.name,
         comment: formData.comment ? `${formData.comment} | Оплата: ${paymentMethod}` : `Оплата: ${paymentMethod}`
       };
       
@@ -166,6 +173,13 @@ export const Checkout = () => {
       
       console.log('Order created:', response.data);
       const orderId = response.data.id;
+      
+      // Якщо післяплата - просто перенаправляємо на замовлення
+      if (paymentMethod === 'postpay') {
+        toast.success('Замовлення успішно оформлено! Оплатите при отриманні.');
+        navigate(`/orders`);
+        return;
+      }
       
       // Якщо обрано оплату через Monobank, створюємо інвойс і перенаправляємо
       if (paymentMethod === 'mono') {
@@ -458,6 +472,26 @@ export const Checkout = () => {
                   </div>
                 )}
 
+                {/* Name */}
+                {selectedCity && (
+                  <div>
+                    <label className="label-industrial mb-2 block">
+                      <Phone size={14} className="inline mr-1" />
+                      Ім'я та прізвище *
+                    </label>
+                    <input
+                      type="text"
+                      name="name"
+                      value={formData.name}
+                      onChange={handleChange}
+                      placeholder="Іван Петренко"
+                      className="w-full input-industrial"
+                      required
+                      data-testid="name-input"
+                    />
+                  </div>
+                )}
+
                 {/* Phone */}
                 <div>
                   <label className="label-industrial mb-2 block">
@@ -574,10 +608,37 @@ export const Checkout = () => {
                     Platon
                   </div>
                 </label>
+
+                {/* Післяплата */}
+                <label 
+                  className={`flex items-center gap-3 p-4 border cursor-pointer transition-colors ${
+                    paymentMethod === 'postpay' ? 'border-[#FF3B30] bg-red-50' : 'border-[#EBECEE] hover:border-[#0A0A0A]'
+                  }`}
+                  data-testid="payment-postpay"
+                >
+                  <input
+                    type="radio"
+                    name="payment"
+                    value="postpay"
+                    checked={paymentMethod === 'postpay'}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="w-5 h-5 accent-[#FF3B30]"
+                  />
+                  <div className="flex-1">
+                    <p className="font-bold text-sm">Післяплата (Накладений платіж)</p>
+                    <p className="text-xs text-[#474A51]">Оплата готівкою при отриманні на Новій Пошті</p>
+                  </div>
+                  <div className="bg-[#FF3B30] text-white px-3 py-1 text-sm font-bold rounded">
+                    НП
+                  </div>
+                </label>
               </div>
 
               <p className="mt-4 text-xs text-[#474A51]">
-                * Після оформлення замовлення ви отримаєте посилання для оплати
+                {paymentMethod === 'postpay' 
+                  ? '* Ви сплатите при отриманні на відділенні Нової Пошти' 
+                  : '* Після оформлення замовлення ви отримаєте посилання для оплати'
+                }
               </p>
             </div>
 

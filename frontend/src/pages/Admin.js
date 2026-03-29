@@ -364,19 +364,26 @@ const AdminOrders = () => {
               <tr>
                 <th>ID</th>
                 <th>Дата</th>
+                <th>Клієнт</th>
+                <th>Телефон</th>
                 <th>Товарів</th>
                 <th>Сума</th>
+                <th>Адреса доставки</th>
+                <th>Коментар</th>
                 <th>Статус</th>
-                <th>Адреса</th>
               </tr>
             </thead>
             <tbody>
               {orders.map((order) => (
                 <tr key={order.id} data-testid={`order-row-${order.id}`}>
                   <td className="font-mono">#{order.id.slice(0, 8)}</td>
-                  <td>{formatDate(order.created_at)}</td>
+                  <td className="whitespace-nowrap">{formatDate(order.created_at)}</td>
+                  <td className="whitespace-nowrap">{order.name || 'Не вказано'}</td>
+                  <td className="whitespace-nowrap">{order.phone}</td>
                   <td>{order.items.length}</td>
-                  <td className="font-bold">{formatPrice(order.total)} ₴</td>
+                  <td className="font-bold whitespace-nowrap">{formatPrice(order.total)} ₴</td>
+                  <td className="min-w-[250px]">{order.shipping_address}</td>
+                  <td className="min-w-[150px]">{order.comment || '-'}</td>
                   <td>
                     <Select value={order.status} onValueChange={(v) => updateStatus(order.id, v)}>
                       <SelectTrigger className="w-32 rounded-none h-8 text-xs" data-testid={`status-select-${order.id}`}>
@@ -388,10 +395,10 @@ const AdminOrders = () => {
                         <SelectItem value="shipped">Відправлено</SelectItem>
                         <SelectItem value="delivered">Доставлено</SelectItem>
                         <SelectItem value="cancelled">Скасовано</SelectItem>
+                        <SelectItem value="paid">Оплачено</SelectItem>
                       </SelectContent>
                     </Select>
                   </td>
-                  <td className="max-w-xs truncate">{order.shipping_address}</td>
                 </tr>
               ))}
             </tbody>
